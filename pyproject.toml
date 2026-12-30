@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cloud-exposure-scanner"
+version = "0.1.0"
+description = "Find externally exposed AWS, GCP and Azure resources for an authorized target"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["boto3>=1.42", "botocore[crt]", "azure-identity>=1.17", "httpx>=0.27", "dnspython>=2.4", "google-auth>=2.29", "requests>=2.31", "PyYAML>=6"]
+
+[project.scripts]
+ces = "ces.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["ces*"]
+
+[tool.setuptools.package-data]
+ces = ["wordlists.toml"]

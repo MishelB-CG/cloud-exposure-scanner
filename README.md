@@ -1,0 +1,225 @@
+# cloud-exposure-scanner
+
+Finds externally exposed and discoverable resources of an AWS account, GCP project or Azure tenant, with no credentials for the target.
+
+**Use it only against targets you are authorized to assess.** By default every check runs, including ones the target can see and ones that run its code.
+
+The report lists what was **discovered**. It is never a complete inventory.
+
+## Install
+
+Python 3.11 or newer.
+
+```
+pip install -e .
+ces wordlists update
+```
+
+`python -m ces` works in place of `ces`.
+
+## Use
+
+```
+ces aws   --account-id 123456789012 --profile my-operator-profile -k acme
+ces azure -d example.com -k acme
+ces gcp   --project example-prod -d example.com --seed-file app-config.js
+ces modules                     # every module and the modes that run it
+ces cleanup aws --profile ...   # remove probe queues left by an interrupted run
+```
+
+While it runs, only results and serious warnings are printed, above a status line with progress and estimated time left for the current module. Results are colored: red for public, yellow for open to any signed-in cloud user, green otherwise. Set `NO_COLOR` to turn colors off, and use `-v` to see module steps, coverage notes and error details.
+
+Results go to `runs/<provider>-<target>/` as `findings.html`, `findings.json` and `findings.csv`.
+
+### Modes (`-m`)
+
+| Mode | Runs |
+|---|---|
+| `all` (default) | everything |
+| `quiet` | only checks the target should not see |
+| `standard` | quiet, plus checks that may appear in the target's logs |
+| `visible` | only checks that may appear in the target's logs |
+| `intrusive` | only checks that reveal you, run target code, use its quota or test user accounts |
+| `thirdparty` | only lookups in outside services (they receive the target's domain) |
+
+Combine with `-m quiet -m intrusive` or `-m quiet,intrusive`. Azure and GCP modules that build on earlier discoveries need `--resume` when run in a later, separate command.
+
+### Common options
+
+| Option | Purpose |
+|---|---|
+| `-k`, `-d` | names and domains that seed guesses (repeatable) |
+| `-w FILE` | extra wordlist |
+| `--only`, `--skip` | pick modules |
+| `--limit N` | first N lines of each built-in list, for a quick run |
+| `--resume` | keep earlier results, skip what was already checked |
+| `--rate`, `--workers` | requests per second per service (20), concurrency (16) |
+| `--scope FILE` | refuse targets not listed (`targets: [...]`) |
+| `--dry-run` | show what would run |
+
+Guesses are much better with `-k` or `-d`. Without them, AWS tries only account-derived S3 names, generic queue and repository names, and common IAM names.
+
+## What you need
+
+| Cloud | Your own credentials |
+|---|---|
+| AWS | Needed for all but S3, SQS and web-name checks. `ec2`/`rds`/`ssm` describe and list calls, `sts:GetCallerIdentity`, and `sqs:CreateQueue`, `SetQueueAttributes`, `DeleteQueue`, `ListQueues` for IAM enumeration. Use an account that is not the target |
+| GCP | Only for `gcp.authenticated`. Without `--credentials` it uses your Application Default Credentials, so your own identity can appear in the target's logs |
+| Azure | Only for `azure.gallery` (`az` CLI token or `AZURE_ACCESS_TOKEN`) |
+
+Sessions picked up without `--login`:
+
+| Cloud | Used automatically | Not picked up |
+|---|---|---|
+| AWS | environment variables, `--profile`, default profile, instance or container role | |
+| Azure | `AZURE_ACCESS_TOKEN`, else the `az login` session | Azure PowerShell, service principal environment variables |
+| GCP | `--credentials`, else Application Default Credentials (`GOOGLE_APPLICATION_CREDENTIALS` or `gcloud auth application-default login`) | the `gcloud auth login` session |
+
+If there is no session and you gave no credentials, a scan that could use them asks first: run unauthenticated (the default) or sign in, and how. Without a terminal, or with `--no-prompt`, it runs unauthenticated. Unauthenticated, these are skipped: `aws.public-catalog`, `aws.public-shared`, `aws.iam`, `aws.s3-signed`, `azure.gallery`, `gcp.authenticated`; `aws.named` checks only SQS, and AWS uses the 17 default regions.
+
+`--login METHOD` signs you in first and uses that session. Sign in with your own account, never the target's.
+
+| Cloud | Methods | What is left behind |
+|---|---|---|
+| AWS | `browser`, `device` (uses `aws login`, profile `ces` unless `--profile`), `sso`, `sso-device` (configured profile), `keys` (prompt) | the AWS CLI's session in that profile (`aws logout --profile ces`); `keys` are kept in memory only |
+| Azure | `browser`, `device` (no Azure CLI needed), `cli` (`az login`); `--login-tenant` picks your tenant | nothing for `browser` and `device`; the `az` session for `cli` |
+| GCP | `browser`, `device` (needs `gcloud`); `--quota-project` if Google asks for one | nothing: a separate gcloud folder, revoked and removed after the run |
+
+
+## Reading the results
+
+| Attribution | Meaning |
+|---|---|
+| confirmed | the provider's own data ties it to the target |
+| probable | strong indirect link |
+| unverified | the name matched; it may belong to anyone |
+
+A GCP project that exists is not thereby the target's: keyword guesses stay `unverified`. A project that is not listed may still exist.
+
+Resources proven to belong to someone else are left out. A private S3 bucket found by name cannot be verified from outside.
+
+The report's "Not checked or failed" section lists gaps. Read it before concluding that something is absent.
+
+## Verification status
+
+"Live" means seen working against the real cloud. Everything else is covered only by tests with simulated responses.
+
+| Provider | Live | Simulated only |
+|---|---|---|
+| AWS | IAM role detection, SQS behaviour, S3 existence checks, `s3-account` (temporary, own and changed roles) | finding a public bucket, snapshot, AMI, topic, repository or layer; signed-in S3 check; requests to addresses found on websites |
+| Azure | tenant and domain lookup, user-name checks (throttled by Microsoft), DNS lookups, DKIM record parsing | storage, container, registry, gallery and attribution checks; newer DNS zones and deployment slots; SharePoint |
+| GCP | project existence, service-account certificate answers (public Google projects) | buckets, Firebase, functions, registry, project and organization access |
+
+The keyboard menu, the arrow-key prompts and `--login` have not been tried with real key presses or a real sign-in.
+
+## Known gaps
+
+What the tool does not look for, so its silence says nothing about these.
+
+**All clouds**
+- Website harvesting reads HTML and the scripts it loads. It does not run JavaScript or follow scripts loaded by other scripts, so single-page apps can hide references.
+- No certificate transparency, search-engine or third-party index lookups (except `azure.domains-3p`).
+- Names are guessed. A resource with a random name is found only if the target's site or DNS mentions it.
+- Found names are not fed back to guess further names.
+
+**AWS**
+- Public exposure through resource policies is not read for services with no name to guess or no anonymous test: KMS keys, EventBridge buses, CodeArtifact, Secrets Manager, OpenSearch and others.
+- SNS, ECR and Lambda layers: a private resource cannot be told apart from a missing one.
+- S3 access points and multi-region access points are not guessed.
+- Snapshots and images published by *other* accounts that mention the target are not searched.
+- Catalog lookups (AMIs, snapshots, shared documents) cover only the regions enabled in your account.
+- IAM users and roles are found only if their name is in a list, and only the default and service-linked paths are tried.
+
+**Azure**
+- Only the public Azure cloud; not US Government or China.
+- Default host names with a random part (newer App Service apps, Front Door, Static Web Apps, registries) cannot be guessed.
+- Container names are guessed; blobs readable without listing are not detected.
+- Azure DevOps organizations and public projects are not checked.
+- A tenant ID alone lists no domains.
+
+**GCP**
+- An organization's projects cannot be listed from its ID or domain.
+- Cloud Run and Cloud Functions are tried in a limited set of regions (add more with `--region`); services open to signed-in users only are not invoked.
+- Compute snapshots, disks and machine images shared with any Google user are not listed; images are.
+- Only the default Firestore database is checked, and Artifact Registry language repositories (Python, npm, Maven) are not.
+- Legacy domain-scoped project IDs (`domain.com:project`) are not accepted.
+
+**By design**
+- Object and blob contents are never read, images never pulled, snapshots never copied, and no sign-ups or password attempts are made.
+
+## Wordlists
+
+Downloaded to `~/.cache/cloud-exposure-scanner/` and not stored in this repository. Sources and licenses are in [ces/wordlists.toml](ces/wordlists.toml). Includes lists by [Plerion](https://www.plerion.com/blog/find-hidden-aws-resources-with-effective-wordlists), cloud_enum, AWSBucketDump, IAMFinder, pacu, quiet-riot, GCPBucketBrute, gcpwn, MicroBurst and goblob.
+
+## Tests
+
+```
+python -m unittest discover -s tests -t .
+```
+
+## Rate limits
+
+Each service is paced separately: 20 requests per second by default (`--rate`), lower where the vendor documents less. `--rate` never raises a documented limit.
+
+| Calls | Ceiling per second | Source of the figure |
+|---|---|---|
+| EC2 `DescribeSnapshots` / other EC2 reads | 10 / 20 per region | AWS |
+| RDS, Lambda, SNS | 12, 15, 30 per region | AWS |
+| Azure Resource Graph | 3 | Microsoft (15 per 5 s) |
+| Azure user-name checks | 3 | our own caution; Microsoft documents none |
+
+Most anonymous endpoints have no documented caller limit, so they run at `--rate`. Lower it if you see throttling. The links are in `ces/core/limits.py`.
+
+## While a scan runs
+
+Press `s` (in an interactive terminal) to pause and see the status, then choose:
+
+| Choice | Effect |
+|---|---|
+| Resume | carry on |
+| Create checkpoint and exit | write the report and print the command that continues the scan |
+| Skip current module | abandon it and start the next |
+| Select modules | check boxes for the modules still to come; the active and finished ones are locked |
+| Exit | write the report and stop |
+
+Requests already sent still complete while paused. Ctrl+C stops the whole scan and writes the report; `--resume` continues from what was already checked.
+
+## Levels
+
+`-l`, `--level` sets how many names are tried. `--mode` still decides what kind of requests are made.
+
+| Level | Names |
+|---|---|
+| `quick` | about 35 common words; large third-party lists left out |
+| `normal` (default) | the standard lists with keyword permutations |
+| `deep` | adds more lists (including people names), numbers, years and keyword-environment-word names |
+| `max` | adds the largest lists and combines more words with environments; can take many hours |
+
+Extra lists are declared in `ces/wordlists.toml` with `extends` and `level`. `ces wordlists update` downloads them all.
+
+## Resources referenced by the target's website
+
+With `-d`, `<cloud>.website` reads the site's pages and scripts and the CNAMEs of common host names, and picks out S3, GCS and Azure storage, CloudFront distributions, API addresses and similar. Sites also point at vendors' and other companies' resources, so a reference is **requested only if its name carries a name of the target** (from `-d` or `-k`), matches `--approve PATTERN`, or you tick it when asked. Opaque names such as CloudFront and API Gateway addresses always need approval. The rest are listed in the report as `web-reference`, unrequested.
+
+## Which account owns a bucket
+
+```
+ces s3-account s3://bucket/path/to/object --profile me
+```
+
+Finds the 12-digit account ID of a bucket or object you can read, then offers to scan it. It assumes a role in **your** account with a narrowing policy (the technique of `s3-account-search`); 
+
+The role is the "oracle": each session is narrowed with a session policy, and your own identity only assumes it. Three ways to provide it:
+
+| You can | Run with | Permissions needed |
+|---|---|---|
+| use a role that already reads the target | `--role-arn ARN` | `sts:AssumeRole` on it (or be named in its trust policy) |
+| change an existing role but not create one | `--role-arn ARN`, then agree when asked (or `--update-role`) | `iam:ListRolePolicies`, `PutRolePolicy`, `DeleteRolePolicy`; also `iam:GetRole`, `UpdateAssumeRolePolicy` if you cannot assume it yet |
+| create roles | neither: a temporary role is created and deleted | `iam:CreateRole`, `TagRole`, `PutRolePolicy`, `ListRolePolicies`, `DeleteRolePolicy`, `DeleteRole`, `sts:AssumeRole` |
+
+A changed role gets an inline policy `ces-account-search` (read access to that one bucket) and, only if needed, a trust statement for you. Both are undone afterwards. A new trust statement usually takes IAM about 5 minutes to honour, so that case is slow. What to undo is saved under `runs/` first: if the process is killed, `ces cleanup aws`, run from the same folder, restores the role. While the search runs, anything else using the role has the extra access too, so prefer an unused role.
+
+## Name lists from people
+
+`--people FILE` (AWS and Azure), one full name per line, adds user names such as `first.last` and `flast`.
+

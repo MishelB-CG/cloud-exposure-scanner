@@ -1,0 +1,148 @@
+# GitHub lists are pinned to a commit and hash. Plerion regenerates its lists weekly, so no hash.
+
+[mutations]
+large = true
+url = "https://raw.githubusercontent.com/initstring/cloud_enum/21af4f9b0899bebb8f0b6dd4c0839eec33d2bb19/enum_tools/fuzz.txt"
+license = "MIT"
+sha256 = "905721d5250bf21b1fc11a6b58f9803a6371781ae1eee7bbc00da88ab1db58ce"
+
+[s3_bucket_names]
+large = true
+url = "https://raw.githubusercontent.com/jordanpotti/AWSBucketDump/468467063413fd23f438e11d80591eedb004da70/BucketNames.txt"
+license = "MIT"
+sha256 = "1431bb57ee064825615bd4c5e537b69f211a583f03e4938f06defb88d5cf04cb"
+
+[s3_account_templates]
+url = "https://aws-wordlist-output.s3.us-west-2.amazonaws.com/s3_wordlist.txt"
+license = "Plerion: free with attribution (plerion.com)"
+
+[sqs_queues]
+url = "https://aws-wordlist-output.s3.us-west-2.amazonaws.com/sqs_wordlist.txt"
+license = "Plerion: free with attribution (plerion.com)"
+
+[iam_principals]
+url = "https://aws-wordlist-output.s3.us-west-2.amazonaws.com/iam_wordlist.txt"
+license = "Plerion: free with attribution (plerion.com)"
+
+[iam_roles_iamfinder]
+large = true
+url = "https://raw.githubusercontent.com/prisma-cloud/IAMFinder/4c7c91a4f1c3ab9a82b2307bcb47284227545023/config_dir/rolelist.txt"
+license = "MIT"
+sha256 = "812446e323e80932e84703aebc5c65f75bc14c11bac2c61784119cf5a8acb1b0"
+
+[iam_users_iamfinder]
+large = true
+url = "https://raw.githubusercontent.com/prisma-cloud/IAMFinder/4c7c91a4f1c3ab9a82b2307bcb47284227545023/config_dir/userlist.txt"
+license = "MIT"
+sha256 = "318088522193f0c4b78ada0415aed6d90746d060d5bd0f88fc2c209ca2e00f08"
+
+[iam_roles_pacu]
+large = true
+url = "https://raw.githubusercontent.com/RhinoSecurityLabs/pacu/7dd34aa0856b2a964763a70be9dc9d78abc08a81/pacu/modules/iam__enum_roles/default-word-list.txt"
+license = "BSD-3"
+sha256 = "7a8ba92a5f7e3e2397580fb95f242d58774ddbd58969ac7282a204fad2bf9d19"
+
+[iam_users_pacu]
+large = true
+url = "https://raw.githubusercontent.com/RhinoSecurityLabs/pacu/7dd34aa0856b2a964763a70be9dc9d78abc08a81/pacu/modules/iam__enum_users/default-word-list.txt"
+license = "BSD-3"
+sha256 = "74b36ffc78aa8cfcbc900e5db07b9ee6e9d57ca5bb35457f5b38c874845325e9"
+
+[iam_service_linked]
+url = "https://raw.githubusercontent.com/righteousgambit/quiet-riot/02ac8cf5b031a9f7e623ccd9e53ac4632cb73738/wordlists/service-linked-roles.txt"
+license = "MIT"
+sha256 = "d0735c66689713a362f2507a7b0b9548076a9a54277c6b368a9d3564e2a4a665"
+
+[gcp_bucket_mutations]
+large = true
+url = "https://raw.githubusercontent.com/RhinoSecurityLabs/GCPBucketBrute/6866bd2754b0c8b883e1a24021ee9af1199aa42e/permutations.txt"
+license = "BSD-3"
+sha256 = "a9fd764eba128361a66c5608aea1de69b6d7f13e0d8dff2dbd5916c16b275e3f"
+
+[gcp_function_names]
+url = "https://raw.githubusercontent.com/NetSPI/gcpwn/87dfa46d183ba9fbf6c6281a336b32e7eb17cfb1/gcpwn/modules/gcp/cloudfunctions/utilities/data/gcpfunctionsbrute_permutations.txt"
+license = "BSD-3"
+sha256 = "86516dc4be874b04edd6f019c2e756cac45aad687bead62900933a30a7971ede"
+
+[azure_mutations]
+large = true
+url = "https://raw.githubusercontent.com/NetSPI/MicroBurst/90f1356e5ba27dc8e7396e1a8225d2b8b36e7912/Misc/permutations.txt"
+license = "BSD-3"
+sha256 = "796799a99c65e610ccea5ddcc79bda2457c673c46056ba7e966b3f0f986c3419"
+
+[azure_containers]
+url = "https://raw.githubusercontent.com/Macmod/goblob/1b19ca1b9a2c0bfece56b8341681b62e2323028a/wordlists/goblob-folder-names.small.txt"
+license = "MIT"
+sha256 = "5c786d2f0776b9a9b6743f088e3594820a96413e049174d7871f448909e66538"
+
+# added by --level deep and max
+
+[azure_containers_full]
+extends = "azure_containers"
+level = "deep"
+url = "https://raw.githubusercontent.com/Macmod/goblob/1b19ca1b9a2c0bfece56b8341681b62e2323028a/wordlists/goblob-folder-names.txt"
+license = "MIT"
+sha256 = "32bd69cb6e54817fc459f9b867d11b0d1db759cad070367d07b70d955c0e0888"
+
+[mutations_dns]
+extends = "mutations"
+level = "deep"
+url = "https://raw.githubusercontent.com/danielmiessler/SecLists/04314e6b06dc07e80da2f83175838c09f0bb0911/Discovery/DNS/deepmagic.com-prefixes-top500.txt"
+license = "MIT"
+sha256 = "1bb45e5336a745eaa98458b19159054c4dca01f272fac239c0cf9126b9e9bc25"
+
+[mutations_altdns]
+extends = "mutations"
+level = "deep"
+url = "https://raw.githubusercontent.com/infosec-au/altdns/6728272cbda8b8ceca4d59f4398e81df921853f2/words.txt"
+license = "Apache-2.0"
+sha256 = "1cf7c083ca64e9cc3b86149da879b84e863e0ab72263488b5f481592a8024ee8"
+
+[mutations_dnsgen]
+extends = "mutations"
+level = "deep"
+url = "https://raw.githubusercontent.com/AlephNullSK/dnsgen/7c98e7ecda2f626d49c47be9c98b234a2e4db5b7/dnsgen/words.txt"
+license = "MIT"
+sha256 = "2ad9b4a61e688230c0f5898e05be854aebbbf49e1fdc9b74a756cde6f8d8b9f2"
+
+[buckets_s3enum]
+extends = "s3_bucket_names"
+level = "deep"
+url = "https://raw.githubusercontent.com/koenrh/s3enum/e9b9bb849431f859fa276941ba19718cdaf56990/examples/wordlist.txt"
+license = "ISC"
+sha256 = "8feab603cad5f523d733a2c89730ef3bf421742b19a9c1a95ac6b667746d88ea"
+
+[buckets_cloudbrute]
+extends = "s3_bucket_names"
+level = "max"
+url = "https://raw.githubusercontent.com/0xsha/CloudBrute/a40b07e3def62255ea5d6ed5116daab800d1ff00/data/storage_large.txt"
+license = "MIT"
+sha256 = "565031f0dadfbeb6e34f771cf87308f2f5d986f18ccda3038655350a5e69bec3"
+
+[users_names]
+extends = "iam_users_iamfinder"
+level = "deep"
+url = "https://raw.githubusercontent.com/danielmiessler/SecLists/04314e6b06dc07e80da2f83175838c09f0bb0911/Usernames/Names/names.txt"
+license = "MIT"
+sha256 = "b8532dd064a6ea410cbcc00afae347dccd9d6df83ad834a5500b5a2881229bdb"
+
+[users_family]
+extends = "iam_users_iamfinder"
+level = "max"
+url = "https://raw.githubusercontent.com/righteousgambit/quiet-riot/02ac8cf5b031a9f7e623ccd9e53ac4632cb73738/wordlists/familynames-usa-top1000.txt"
+license = "MIT"
+sha256 = "2229934682aa837216c3bb46173e49f867b7298f89142ea106794f7e37a9343e"
+
+[users_male]
+extends = "iam_users_iamfinder"
+level = "max"
+url = "https://raw.githubusercontent.com/righteousgambit/quiet-riot/02ac8cf5b031a9f7e623ccd9e53ac4632cb73738/wordlists/malenames-usa-top1000.txt"
+license = "MIT"
+sha256 = "229d8cf63e70bdd7419a5e51ab078997fc1487c1e63e16f88465f06070e609bc"
+
+[users_female]
+extends = "iam_users_iamfinder"
+level = "max"
+url = "https://raw.githubusercontent.com/righteousgambit/quiet-riot/02ac8cf5b031a9f7e623ccd9e53ac4632cb73738/wordlists/femalenames-usa-top1000.txt"
+license = "MIT"
+sha256 = "152b4a1be3dedd5f566cf15cf298170c7c2060761959b87880236b6cd72a793f"
