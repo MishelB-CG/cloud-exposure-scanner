@@ -34,7 +34,7 @@ class UserNames(Module):
         if not domains:
             ctx.note("needs --domain (or an onmicrosoft.com domain confirmed by azure.tenant)")
             return
-        self.throttled = 0
+        self.throttled, self.resume_at = 0, 0.0
         jobs = []
         for domain in domains:
             tenant = ctx.state["azure.domains"].get(domain) or (next(iter(known), "") if domain in found else "")
@@ -81,6 +81,7 @@ class UserNames(Module):
 
     def ask(self, ctx: Context, username: str) -> int:
         for delay in (*BACKOFF, None):
+            self.pause(ctx, self.resume_at - time.monotonic())  # another worker may have been told to wait
             response = request(ctx, "POST", f"{LOGIN}/common/GetCredentialType",
                                json={"username": username, "isOtherIdpSupported": True}, key=KEY)
             if response.status_code != 200:
@@ -88,8 +89,8 @@ class UserNames(Module):
             data = response.json()
             if data.get("ThrottleStatus", 0) == 0 or delay is None or self.throttled:
                 break  # once names are being lost, stop waiting for each of them
-            ctx.warn(f"Microsoft is throttling; waiting {delay}s")
-            self.pause(ctx, delay)
+            self.resume_at = max(self.resume_at, time.monotonic() + delay)
+            ctx.console.waiting("Microsoft is throttling", delay)
         if data.get("ThrottleStatus", 0) != 0:
             self.throttled += 1
             if self.throttled >= MAX_THROTTLED:
@@ -102,9 +103,10 @@ class UserNames(Module):
 
     @staticmethod
     def pause(ctx: Context, seconds: float) -> None:
-        for _ in range(int(seconds * 2)):
+        deadline = time.monotonic() + seconds
+        while (left := deadline - time.monotonic()) > 0:
             ctx.control.checkpoint()  # keeps skip and stop working while waiting
-            time.sleep(0.5)
+            time.sleep(min(left, 0.5))
 
     def check(self, ctx: Context, user: str) -> None:
         result = self.ask(ctx, user)

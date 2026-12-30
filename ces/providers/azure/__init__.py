@@ -9,6 +9,7 @@ from .acr import Registries
 from .attribution import TenantAttribution
 from .blob import BlobContainers
 from .common import GUID, onmicrosoft_labels
+from .devops import DevOpsOrgs
 from .dnsnames import DnsNames
 from .domains3p import ThirdPartyDomains
 from .gallery import CommunityGalleries
@@ -49,7 +50,7 @@ PROVIDER = Provider(
     add_arguments=add_arguments,
     targets=targets,
     modules=[TenantInfo, ThirdPartyDomains, DnsNames, AzureWebsite, TenantAttribution, AppServices, BlobContainers,
-             Registries, CommunityGalleries, UserNames],
+             Registries, DevOpsOrgs, CommunityGalleries, UserNames],
     seeds=lambda args: onmicrosoft_labels(args.domain),
     login=login,
     login_methods=METHODS,

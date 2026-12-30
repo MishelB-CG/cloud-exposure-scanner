@@ -62,7 +62,7 @@ class NamedResources(Module):
         if response.status_code == 200:
             self._add(ctx, "sqs-queue", arn, region, Access.PUBLIC, "anonymous GetQueueAttributes allowed", url)
         elif response.status_code == 403 and "AccessDenied" in response.text:
-            self._add(ctx, "sqs-queue", arn, region, Access.PRIVATE, "queue exists, anonymous access denied", url)
+            self._add(ctx, "sqs-queue", arn, region, Access.PRIVATE, "queue exists, attributes not readable anonymously (send and receive not tested)", url)
         elif "NonExistentQueue" not in response.text:
             raise RuntimeError(f"unexpected SQS answer {response.status_code} in {region}")
 
@@ -82,9 +82,12 @@ class NamedResources(Module):
 
     def _ecr(self, ctx, session, region, name):
         client = session.client("ecr", region)
-        if self._probe(lambda: client.describe_images(registryId=ctx.args.account_id, repositoryName=name, maxResults=1)):
-            arn = f"arn:aws:ecr:{region}:{ctx.args.account_id}:repository/{name}"
-            self._add(ctx, "ecr-repository", arn, region, Access.AUTHENTICATED, "images listable from another account")
+        arn = f"arn:aws:ecr:{region}:{ctx.args.account_id}:repository/{name}"
+        for call in (client.describe_images, client.list_images):  # a pull-only policy may allow just the second
+            if self._probe(lambda: call(registryId=ctx.args.account_id, repositoryName=name, maxResults=1)):
+                self._add(ctx, "ecr-repository", arn, region, Access.AUTHENTICATED,
+                          "images listable from another account")
+                return
 
     def _layer(self, ctx, session, region, name):
         for version in range(1, LAYER_VERSIONS[ctx.level] + 1):  # early versions are often deleted

@@ -69,6 +69,22 @@ class Levels(unittest.TestCase):
         self.assertIn("acme-prod-billing", seeds.permute(["acme"], ["billing"], seeds.s3_bucket, level=seeds.MAX))
 
 
+class DnsRate(unittest.TestCase):
+    def test_has_its_own_rate(self):
+        self.assertEqual(context().limiter.rates.get("dns", 200), 200)
+
+    def test_timeouts_are_retried_and_slow_it_down(self):
+        limiter = RateLimiter(10_000)
+        limiter.rates["dns"] = 10_000
+        resolver = Dns(limiter)
+        with mock.patch.object(resolver.resolver, "resolve", side_effect=net.dns.exception.Timeout) as resolve:
+            for _ in range(5):
+                with self.assertRaises(net.dns.exception.Timeout):
+                    resolver.lookup("x.example")
+        self.assertEqual(resolve.call_count, 10)
+        self.assertEqual(limiter.rates["dns"], 5_000)
+
+
 class Seeds(unittest.TestCase):
     def test_whole_domains_are_bucket_names(self):
         self.assertEqual(seeds.domain_names(["www.acme.com"]), ["www.acme.com", "acme.com", "acme-com", "acmecom"])

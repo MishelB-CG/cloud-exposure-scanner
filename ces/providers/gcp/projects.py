@@ -82,8 +82,25 @@ class Projects(Module):
         for domain in ctx.args.domain:
             for host in dict.fromkeys([domain, f"www.{domain.removeprefix('www.')}"]):
                 self.domain(ctx, host)
+            self.workspace(ctx, domain)
         ctx.map(lambda item: self.check(ctx, *item), list(known.candidates(ctx).items()),
                 resume_key=lambda item: item[0])
+
+    def workspace(self, ctx: Context, domain: str) -> None:
+        """DNS signs that the domain uses Google Workspace or has been verified with Google."""
+        try:
+            mail = ctx.dns.lookup(domain, "MX") or []
+            text = ctx.dns.lookup(domain, "TXT") or []
+        except Exception as exc:
+            ctx.error(f"{type(exc).__name__}: {exc}")
+            return
+        signs = []
+        if any(record.rstrip(".").lower().endswith(("google.com", "googlemail.com")) for record in mail):
+            signs.append("mail is delivered to Google")
+        if any("google-site-verification=" in record for record in text):
+            signs.append("a Google site verification record is published")
+        if signs:
+            add(ctx, "google-workspace", domain, Attribution.CONFIRMED, "; ".join(signs), tier=Tier.QUIET)
 
     def domain(self, ctx: Context, host: str) -> None:
         response = ctx.http.get(f"https://{host}{CONFIG}", key="http:target")

@@ -10,7 +10,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from ..seeds import NORMAL
 from .control import Control, SkipModule, StopScan
 from .models import Attribution, Finding, Tier
-from .net import Dns, Http, RateLimiter
+from .net import DNS_RATE, Dns, Http, RateLimiter
 from .progress import Console
 from .store import Store
 
@@ -33,6 +33,7 @@ class Context:
         self.console = Console(verbose=verbose)
         self.limiter = RateLimiter(rate)
         self.control = self.limiter.control = Control()
+        self.limiter.rates["dns"] = getattr(args, "dns_rate", DNS_RATE)
         self.http = http or Http(self.limiter)
         self.dns = dns or Dns(self.limiter)
         self.state: dict = {}                  # shared between modules of one run

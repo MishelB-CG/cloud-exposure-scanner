@@ -67,6 +67,8 @@ class Console:
         self._task: Task | None = None
         self._drawn = 0
         self._held: list[str] | None = None  # output kept back while a menu is open
+        self._wait_until = 0.0
+        self._announced: set[str] = set()
 
     def hold(self) -> None:
         with self._lock:
@@ -79,6 +81,26 @@ class Console:
             for message in held:
                 print(message, file=self.stream, flush=True)
             self._draw()
+
+    def waiting(self, reason: str, seconds: float) -> None:
+        """A pause every worker is sitting out: shown in the progress line, not as a line per worker.
+
+        Without a progress line to show it in, it is printed once per reason.
+        """
+        with self._lock:
+            self._wait_until = max(self._wait_until, time.monotonic() + seconds)
+            self._reason = reason
+            if self.live and self._task:
+                self._draw()
+                return
+            if reason in self._announced:
+                return
+            self._announced.add(reason)
+        self.log(self.paint(f"[!] {reason}; pausing between retries", "yellow"))
+
+    def _pause_text(self) -> str:
+        left = self._wait_until - time.monotonic()
+        return f"{self._reason}, retrying in {int(left) + 1}s" if left > 0 else ""
 
     def current(self) -> "Task | None":
         return self._task
@@ -123,9 +145,13 @@ class Console:
         if not (self.live and self._task) or self._held is not None:
             return
         # one column short of the width: a full line would wrap and could not be erased
-        line = self._task.line()[: shutil.get_terminal_size().columns - 1]
+        line, pause = self._task.line(), self._pause_text()
+        if pause:  # right after the label, where a narrow window will not cut it off
+            label = f"[{self._task.label}]"
+            line = line.replace(label, f"{label} {pause}", 1)
+        line = line[: shutil.get_terminal_size().columns - 1]
         self._erase()
-        self.stream.write(line)
+        self.stream.write(line.replace(pause, self.paint(pause, "yellow"), 1) if pause else line)
         self.stream.flush()
         self._drawn = len(line)
 

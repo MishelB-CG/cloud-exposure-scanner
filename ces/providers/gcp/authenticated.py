@@ -27,6 +27,10 @@ PROJECT_PERMISSIONS = ["resourcemanager.projects.get", "resourcemanager.projects
                        "secretmanager.secrets.list"]
 ORGANIZATION_PERMISSIONS = ["resourcemanager.organizations.get", "resourcemanager.projects.list",
                             "resourcemanager.folders.list"]
+SECRET_NAMES = ("api-key", "apikey", "db-password", "database-url", "token", "secret", "credentials",
+                "service-account", "jwt-secret", "config", "env", "prod", "dev")
+DATASET_NAMES = ("analytics", "data", "logs", "events", "reporting", "warehouse", "staging", "prod", "dev", "billing")
+QUEUE_REGIONS = ("us-central1",)
 # The operator's side is misconfigured: says nothing about the target.
 OPERATOR_PROBLEMS = ("SERVICE_DISABLED", "accessNotConfigured", "has not been used", "USER_PROJECT_DENIED",
                      "ACCESS_TOKEN_SCOPE_INSUFFICIENT", "requires a quota project")
@@ -81,6 +85,10 @@ class Authenticated(Module):
             jobs += [("access", project, ""), ("datasets", project, ""), ("images", project, "")]
             jobs += [(kind, project, name) for kind in ("topics", "subscriptions") for name in ids
                      if len(name) >= 3 and name[0].isalpha()]
+            jobs += [("secret", project, n) for n in dict.fromkeys([*SECRET_NAMES, *ctx.seeds])]
+            jobs += [("queue", project, f"{region}/{name}") for region in ctx.args.region or QUEUE_REGIONS
+                     for name in dict.fromkeys(["default", *ctx.seeds])]
+            jobs += [("dataset", project, n.replace("-", "_")) for n in dict.fromkeys([*DATASET_NAMES, *ctx.seeds])]
         by_name = {f.resource: f for f in buckets}
 
         def run_job(job):
@@ -94,6 +102,19 @@ class Authenticated(Module):
                          ("confirmed", "given with --org-id"))
             elif kind in ("datasets", "images"):
                 getattr(self, f"_{kind}")(ctx, target, projects[target])
+            elif kind == "secret":
+                self.permissions(ctx, "secret", f"https://secretmanager.googleapis.com/v1/projects/{target}/secrets/{name}",
+                                 f"projects/{target}/secrets/{name}", ["secretmanager.versions.access"], projects[target])
+            elif kind == "queue":
+                region, _, queue = name.partition("/")
+                resource = f"projects/{target}/locations/{region}/queues/{queue}"
+                self.permissions(ctx, "task-queue", f"https://cloudtasks.googleapis.com/v2/{resource}", resource,
+                                 ["cloudtasks.tasks.create"], projects[target])
+            elif kind == "dataset":
+                url = f"https://bigquery.googleapis.com/bigquery/v2/projects/{target}/datasets/{name}"
+                if self.call(ctx, url):
+                    self.report(ctx, "bigquery-dataset", f"{target}:{name}", target, projects[target],
+                                "dataset metadata readable", url)
             else:
                 self.pubsub(ctx, kind, target, name, projects[target])
 
@@ -120,6 +141,13 @@ class Authenticated(Module):
         if granted:
             add(ctx, service, resource, origin[0], f"any Google identity holds: {', '.join(granted)} ({origin[1]})",
                 access=Access.AUTHENTICATED, url=url, tier=Tier.INTRUSIVE)
+
+    def permissions(self, ctx, service, url, resource, wanted, origin):
+        """Asks which permissions any Google identity holds; nothing is read or created."""
+        granted = (self.call(ctx, f"{url}:testIamPermissions", "POST", json={"permissions": wanted}) or {}) \
+            .get("permissions", [])
+        if granted:
+            self.report(ctx, service, resource, resource.split("/")[1], origin, ", ".join(granted), url)
 
     def bucket(self, ctx, finding):
         data = self.call(ctx, f"{STORAGE}/{finding.resource}/iam/testPermissions",

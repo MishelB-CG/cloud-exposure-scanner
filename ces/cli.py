@@ -49,6 +49,8 @@ def build_parser(providers: dict) -> argparse.ArgumentParser:
     g.add_argument("-o", "--output", default="runs", help="output directory (default: runs)")
     g.add_argument("--resume", action="store_true", help="keep previous results and skip candidates already checked")
     g.add_argument("--rate", type=float, default=20.0, help="requests per second per service (default: 20); documented vendor limits are never exceeded")
+    g.add_argument("--dns-rate", type=float, default=200.0,
+                   help="DNS lookups per second (default: 200); lowered automatically if lookups time out")
     g.add_argument("--workers", type=int, default=16, help="concurrent requests (default: 16)")
     g.add_argument("--no-prompt", action="store_true",
                    help="never ask; without a session, run unauthenticated")

@@ -1,6 +1,8 @@
 """Anonymous HTTP status of discovered App Service apps. HEAD only, redirects not followed."""
 from __future__ import annotations
 
+from urllib.parse import urlsplit
+
 from ...core.context import Context
 from ...core.models import Access, Attribution, Finding, Tier
 from ...core.module import Module
@@ -13,7 +15,7 @@ class AppServices(Module):
     tiers = frozenset({Tier.VISIBLE})
 
     def run(self, ctx: Context) -> None:
-        items = discovered(ctx, "app-service")
+        items = discovered(ctx, "app-service", "app-service-slot")
         if not items:
             nothing_to_check(ctx, "App Service apps")
             return
@@ -29,6 +31,8 @@ class AppServices(Module):
         sign_in = tenant_in(location)
         if sign_in or "/.auth/login" in location or status in (401, 403):
             item.access, seen = Access.PRIVATE, f"anonymous request refused or sent to sign-in (HTTP {status})"
+        elif 300 <= status < 400 and urlsplit(location).hostname not in (None, item.resource):
+            seen = f"redirects to another host (HTTP {status}), possibly its sign-in"
         elif status < 400:
             item.access, seen = Access.PUBLIC, f"answers anonymously (HTTP {status})"
         else:

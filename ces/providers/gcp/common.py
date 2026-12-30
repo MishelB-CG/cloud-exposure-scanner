@@ -38,6 +38,7 @@ _PROJECT_PATTERNS = [re.compile(p) for p in (
     rf"""<key>PROJECT_ID</key>\s*<string>({_ID})</string>""",
     rf"""[a-z0-9\-]+@({_ID})\.iam\.gserviceaccount\.com""",
     rf"""(?<![\w.\-])({_ID})@appspot\.gserviceaccount\.com""",
+    rf"""(?<![a-z0-9\-])({_ID})\.[a-z]{{2}}\.r\.appspot\.com""",
     rf"""(?<![a-z0-9\-])({_ID})\.(?:firebaseapp\.com|appspot\.com|web\.app|firebasestorage\.app)""",
     r"""(?<![a-z0-9\-])([a-z0-9\-]+)(?:\.[a-z0-9\-]+)?\.(?:firebaseio\.com|firebasedatabase\.app)""",
     rf"""(?<![a-z0-9\-])[a-z]+-[a-z]+\d-({_ID})\.cloudfunctions\.net""",

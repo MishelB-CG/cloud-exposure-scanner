@@ -12,3 +12,6 @@ runs/
 credentials*.json
 scope*.yaml
 .env
+
+# third-party pages saved for review (scripts/fetch_hacktricks.py)
+research/

@@ -14,6 +14,10 @@ import httpx
 from .limits import ceiling
 
 USER_AGENT = "cloud-exposure-scanner"
+# DNS goes to the operator's resolver, not to a cloud API, so it has its own, much higher rate
+DNS_RATE = 200.0
+SLOWEST_DNS = 20.0
+TIMEOUTS_BEFORE_SLOWING = 10
 
 
 class RateLimiter:
@@ -110,6 +114,8 @@ class Dns:
         self._lock = threading.Lock()
         self._checked = False
         self._check_lock = threading.Lock()
+        self._timeouts = 0
+        self._lock_timeouts = threading.Lock()  # separate: is_wildcard holds _lock while looking up
 
     def drop_silent_servers(self, timeout: float = 3.0) -> list:
         """Stop using configured servers that never reply; returns those dropped.
@@ -136,13 +142,25 @@ class Dns:
 
         Raises dns.exception.DNSException on timeouts, so failures are not read as 'absent'.
         """
-        self.limiter.wait("dns")
-        try:
-            return [r.to_text().strip('"') for r in self.resolver.resolve(name, rtype)]
-        except dns.resolver.NXDOMAIN:
-            return None
-        except dns.resolver.NoAnswer:
-            return []
+        for last in (False, True):
+            self.limiter.wait("dns")
+            try:
+                return [r.to_text().strip('"') for r in self.resolver.resolve(name, rtype)]
+            except dns.resolver.NXDOMAIN:
+                return None
+            except dns.resolver.NoAnswer:
+                return []
+            except dns.exception.Timeout:
+                self.timed_out()
+                if last:
+                    raise
+
+    def timed_out(self) -> None:
+        """A resolver that cannot keep up: halve the rate after every few timeouts."""
+        with self._lock_timeouts:
+            self._timeouts += 1
+            if self._timeouts % TIMEOUTS_BEFORE_SLOWING == 0:
+                self.limiter.rates["dns"] = max(SLOWEST_DNS, self.limiter.rate_for("dns") / 2)
 
     def exists(self, name: str) -> bool:
         return self.lookup(name) is not None

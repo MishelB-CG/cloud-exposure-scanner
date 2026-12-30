@@ -106,8 +106,8 @@ The report's "Not checked or failed" section lists gaps. Read it before concludi
 
 | Provider | Live | Simulated only |
 |---|---|---|
-| AWS | IAM role detection, SQS behaviour, S3 existence checks, `s3-account` (temporary, own and changed roles) | finding a public bucket, snapshot, AMI, topic, repository or layer; signed-in S3 check; requests to addresses found on websites |
-| Azure | tenant and domain lookup, user-name checks (throttled by Microsoft), DNS lookups, DKIM record parsing | storage, container, registry, gallery and attribution checks; newer DNS zones and deployment slots; SharePoint |
+| AWS | IAM role detection, SQS behaviour, S3 existence checks, account sign-in page, `s3-account` (temporary, own and changed roles) | finding a public bucket, snapshot, AMI, topic, repository or layer; signed-in S3 check; requests to addresses found on websites |
+| Azure | tenant and domain lookup, user-name checks (throttled by Microsoft), DNS lookups, DKIM record parsing, DevOps organizations, app status, deployment slots, registry probes (on a public demo name) | storage, container, registry, gallery and attribution checks; newer DNS zones; SharePoint |
 | GCP | project existence, service-account certificate answers (public Google projects) | buckets, Firebase, functions, registry, project and organization access |
 
 The keyboard menu, the arrow-key prompts and `--login` have not been tried with real key presses or a real sign-in.
@@ -121,8 +121,13 @@ What the tool does not look for, so its silence says nothing about these.
 - No certificate transparency, search-engine or third-party index lookups (except `azure.domains-3p`).
 - Names are guessed. A resource with a random name is found only if the target's site or DNS mentions it.
 - Found names are not fed back to guess further names.
+- Dangling records are looked for only on the domain itself and a short list of common host names.
+
+What is built and what is not, item by item: [CHECKLIST.md](CHECKLIST.md).
 
 **AWS**
+- Database, broker, IoT and EKS endpoints are reported when referenced, never connected to.
+- Cognito guest access is tested only for identity pools found in the target's site, and only after you confirm each one.
 - Public exposure through resource policies is not read for services with no name to guess or no anonymous test: KMS keys, EventBridge buses, CodeArtifact, Secrets Manager, OpenSearch and others.
 - SNS, ECR and Lambda layers: a private resource cannot be told apart from a missing one.
 - S3 access points and multi-region access points are not guessed.
@@ -132,20 +137,26 @@ What the tool does not look for, so its silence says nothing about these.
 
 **Azure**
 - Only the public Azure cloud; not US Government or China.
-- Default host names with a random part (newer App Service apps, Front Door, Static Web Apps, registries) cannot be guessed.
+- Azure DevOps repositories, pipelines and feeds are not checked; organizations are matched by name only.
+- Container registry tags are tried only for a few likely repository names.
 - Container names are guessed; blobs readable without listing are not detected.
-- Azure DevOps organizations and public projects are not checked.
+- Default host names with a random part (newer App Service apps, Front Door, Static Web Apps, registries) cannot be guessed; they are found only when the target's site or DNS mentions them.
 - A tenant ID alone lists no domains.
 
 **GCP**
 - An organization's projects cannot be listed from its ID or domain.
+- Public Google Groups archives are not checked.
+- API gateway, Apigee and Endpoints hosts are reported when referenced, but their routes and MCP endpoints are not probed.
+- Referenced Cloud Run and function addresses are reported, not requested.
+- Bigtable, Spanner, Healthcare stores and GKE nodes are not checked.
+- Secret, queue and dataset names are a short guess list, and queues are tried in `us-central1` unless `--region` is given.
 - Cloud Run and Cloud Functions are tried in a limited set of regions (add more with `--region`); services open to signed-in users only are not invoked.
 - Compute snapshots, disks and machine images shared with any Google user are not listed; images are.
 - Only the default Firestore database is checked, and Artifact Registry language repositories (Python, npm, Maven) are not.
 - Legacy domain-scoped project IDs (`domain.com:project`) are not accepted.
 
 **By design**
-- Object and blob contents are never read, images never pulled, snapshots never copied, and no sign-ups or password attempts are made.
+- Object and blob contents are never read, images never pulled, snapshots never copied, and no sign-ups or password attempts are made. The one check that leaves something behind, the Cognito guest probe, asks first.
 
 ## Wordlists
 
@@ -159,7 +170,7 @@ python -m unittest discover -s tests -t .
 
 ## Rate limits
 
-Each service is paced separately: 20 requests per second by default (`--rate`), lower where the vendor documents less. `--rate` never raises a documented limit.
+Each service is paced separately: 20 requests per second by default (`--rate`), lower where the vendor documents less. `--rate` never raises a documented limit. DNS lookups go to your resolver rather than to a cloud API, so they have their own rate, 200 per second (`--dns-rate`), which drops automatically if lookups time out.
 
 | Calls | Ceiling per second | Source of the figure |
 |---|---|---|
@@ -200,6 +211,12 @@ Extra lists are declared in `ces/wordlists.toml` with `extends` and `level`. `ce
 ## Resources referenced by the target's website
 
 With `-d`, `<cloud>.website` reads the site's pages and scripts and the CNAMEs of common host names, and picks out S3, GCS and Azure storage, CloudFront distributions, API addresses and similar. Sites also point at vendors' and other companies' resources, so a reference is **requested only if its name carries a name of the target** (from `-d` or `-k`), matches `--approve PATTERN`, or you tick it when asked. Opaque names such as CloudFront and API Gateway addresses always need approval. The rest are listed in the report as `web-reference`, unrequested.
+
+## Cognito guest access
+
+With `-d`, each Cognito identity pool named in the target's pages or scripts is offered for a guest access probe. You confirm every pool (the default is No), and `--approve` does not skip the question. Without a terminal, or with `--no-prompt`, it is not tested.
+
+The probe asks the pool for a guest identity and temporary credentials, then asks AWS which role they belong to (`sts:GetCallerIdentity`). Nothing else is done with them, and they are not stored. **The new identity stays in the pool**; its ID is in the report so the owner can delete it.
 
 ## Which account owns a bucket
 

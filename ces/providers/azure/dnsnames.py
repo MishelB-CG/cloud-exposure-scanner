@@ -46,6 +46,10 @@ SERVICES = [
     ("power-pages", "powerappsportals.com", hyphenated(3, 63)),
     ("cosmos-table", "table.cosmos.azure.com", hyphenated(3, 44)),
     ("cosmos-mongo", "mongo.cosmos.azure.com", hyphenated(3, 44)),
+    ("cosmos-cassandra", "cassandra.cosmos.azure.com", hyphenated(3, 44)),
+    ("cosmos-gremlin", "gremlin.cosmos.azure.com", hyphenated(3, 44)),
+    ("cosmos-mongo-vcore", "global.mongocluster.cosmos.azure.com", hyphenated(3, 40)),
+    ("iot-provisioning", "azure-devices-provisioning.net", hyphenated(3, 64)),
 ]
 # names that carry their region: <name>.<region>.<zone>
 REGIONAL = [("vm-dns-label", "cloudapp.azure.com"), ("container-instance", "azurecontainer.io"),
@@ -92,7 +96,7 @@ class DnsNames(Module):
         ctx.note("VM DNS labels were tried with a short word list; default hostnames with a random hash "
                  "(newer App Service apps, registries, Front Door, Static Web Apps) cannot be guessed")
         ctx.debug(f"testing {len(jobs)} names")
-        ctx.map(lambda job: self.check(ctx, *job), jobs, resume_key="/".join)
+        ctx.map(lambda job: self.check(ctx, *job), jobs, workers=ctx.workers * 4, resume_key="/".join)
 
     def usable(self, ctx: Context, suffix: str) -> bool:
         try:
@@ -131,6 +135,13 @@ class DnsNames(Module):
                                     evidence=f"'{slot}' deployment slot (or a separate app) next to {name}; "
                                              "name match only",
                                     url=f"https://{slot_host}/", tier=Tier.QUIET, details=details))
+        if service == "api-management":
+            for part in ("developer", "portal", "management", "scm"):
+                sibling = f"{name}.{part}.{suffix}"
+                if ctx.dns.exists(sibling):
+                    ctx.add(Finding("azure", f"api-management-{part}", sibling, access=Access.EXISTS,
+                                    evidence=f"{part} endpoint of the API gateway resolves; name match only",
+                                    url=f"https://{sibling}/", tier=Tier.QUIET, details=details))
         if service == "app-service" and ctx.dns.exists(f"{name}.scm.{suffix}"):
             ctx.add(Finding("azure", "app-service-scm", f"{name}.scm.{suffix}", access=Access.EXISTS,
                             evidence="deployment (Kudu) endpoint of the app resolves; name match only",

@@ -62,6 +62,11 @@ def candidates(ctx: Context) -> list[tuple[str, str]]:
             out[(kind, path)] = None
     for name in people.usernames(getattr(ctx.args, "people", None)):
         out[("user", name)] = None
+    for seed in ctx.seeds:  # the console's default names for Cognito identity pool roles
+        for pool in dict.fromkeys((seed, seed.capitalize(), f"{seed}IdentityPool", f"{seed}_identity_pool")):
+            for role in (f"Cognito_{pool}Unauth_Role", f"Cognito_{pool}Auth_Role"):
+                if _name(role):
+                    out[("role", role)] = None
     mutations = ctx.words("mutations")
     for name in seeds.permute(ctx.seeds, mutations, _name, separators=("-", "_", ""), level=ctx.level):
         out[("role", name)] = None

@@ -1,5 +1,7 @@
 import io
+import os
 import unittest
+from unittest import mock
 
 from ces.core.models import Finding
 from ces.core.progress import Console, duration
@@ -50,6 +52,24 @@ class Progress(unittest.TestCase):
     def test_duration(self):
         self.assertEqual([duration(s) for s in (5, 130, 3700)], ["5s", "2m10s", "1h01m"])
 
+
+class Waiting(unittest.TestCase):
+    def test_many_workers_share_one_line(self):
+        stream = io.StringIO()
+        console = Console(stream=stream, live=True, color=False, interval=60)
+        with mock.patch("shutil.get_terminal_size", return_value=os.terminal_size((200, 24))):
+            with console.task("azure.users", 10):
+                for _ in range(16):
+                    console.waiting("Microsoft is throttling", 30)
+        self.assertNotIn("\n", stream.getvalue())
+        self.assertIn("[azure.users] Microsoft is throttling, retrying in 30s", stream.getvalue())
+
+    def test_without_a_progress_line_it_is_said_once(self):
+        stream = io.StringIO()
+        console = Console(stream=stream, live=False, color=False)
+        for _ in range(5):
+            console.waiting("Microsoft is throttling", 30)
+        self.assertEqual(stream.getvalue().count("Microsoft is throttling"), 1)
 
 if __name__ == "__main__":
     unittest.main()

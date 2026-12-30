@@ -5,6 +5,8 @@ import httpx
 
 from ces.core import webrefs
 from ces.providers.aws.website import AwsWebsite
+from ces.providers.aws import cognito
+from ces.core.models import Access, Attribution
 from ces.providers.aws import account_search as search
 
 from .fakes import FakeDns, context
@@ -182,3 +184,120 @@ class BorrowedRoles(unittest.TestCase):
         session.client.return_value.get_caller_identity.return_value = {"Account": "111122223333", "Arn": "x"}
         with self.assertRaises(ValueError):
             search.BorrowedRole(session, "arn:aws:iam::999999999999:role/app", "b-1", False)
+
+
+class GcpFromHackTricks(unittest.TestCase):
+    KEY = "AIza" + "Sy" + "A1b2C3d4E5" * 3 + "xyz"  # made up, 39 characters
+
+    def test_new_references_keep_their_case(self):
+        found = {}
+        webrefs.extract(f'k="{self.KEY}" https://api.gateway.dev x.apigee.net https://my-proj-123.uc.r.appspot.com',
+                        "https://acme.com/a.js", found)
+        kinds = {kind: value for _, kind, value in found}
+        self.assertEqual(kinds["api-key"], self.KEY)
+        self.assertLessEqual({"api-gateway", "apigee", "firebase-app"}, set(kinds))
+
+    def test_keys_from_the_targets_own_files_need_no_approval(self):
+        own = webrefs.Reference("gcp", "api-key", self.KEY, ["https://acme.com/app.js"])
+        vendor = webrefs.Reference("gcp", "api-key", self.KEY, ["https://cdn.vendor.example/w.js"])
+        self.assertTrue(webrefs.served_by_target(own, ["acme.com"]))
+        self.assertFalse(webrefs.served_by_target(vendor, ["acme.com"]))
+        self.assertNotIn(self.KEY[8:-4], webrefs.shown("api-key", self.KEY))
+
+    def test_storage_cname_names_the_bucket_after_the_host(self):
+        class Dns(FakeDns):
+            def lookup(self, name, rtype="A"):
+                return ["c.storage.googleapis.com."] if name == "static.acme.com" else []
+
+        ctx = context(domain=["acme.com"])
+        ctx.dns, found = Dns(), {}
+        webrefs.cnames(ctx, ["acme.com"], found)
+        self.assertEqual([(kind, value) for _, kind, value in found], [("gcs-bucket", "static.acme.com")])
+
+class AwsAndAzureFromHackTricks(unittest.TestCase):
+    def test_credentials_are_reported_masked_and_only_from_the_targets_files(self):
+        key = "AKIA" + "ABCDEFGHIJKLMNOP"
+        into = {}
+        webrefs.extract(f'k="{key}"', "https://www.acme.com/app.js", into)
+        webrefs.extract('AccountKey=' + "a" * 86 + "==", "https://vendor.example/x.js", into)
+        ctx = context(domain=["acme.com"], no_prompt=True, approve=[])
+        ctx.state["webrefs"] = list(into.values())
+        AwsWebsite().run(ctx)
+        found = [f for f in ctx.store.findings() if f.service == "exposed-credential"]
+        self.assertEqual(len(found), 1)
+        self.assertNotIn(key, found[0].resource + found[0].evidence)
+        self.assertFalse(any(webrefs.served_by_target(r, ["acme.com"]) for r in into.values() if r.cloud == "azure"))
+
+    def test_new_references(self):
+        into = {}
+        webrefs.extract("https://acme-a1b2.westeurope-01.azurewebsites.net https://acme.vault.azure.net/x "
+                        "acme.abc.eu-west-1.rds.amazonaws.com", "s", into)
+        self.assertEqual({(cloud, kind) for cloud, kind, _ in into},
+                         {("azure", "app-service-host"), ("azure", "key-vault"), ("aws", "database-endpoint")})
+
+    def test_dangling_cnames_are_found_by_dns_alone(self):
+        class Dns(FakeDns):
+            def lookup(self, name, rtype="A"):
+                if rtype == "CNAME":
+                    return {"www.acme.com": ["gone.trafficmanager.net."],
+                            "cdn.acme.com": ["s3-website-us-east-1.amazonaws.com."]}.get(name)
+                return None
+
+        ctx = context()
+        ctx.dns, into, dangling = Dns(), {}, []
+        webrefs.cnames(ctx, ["acme.com"], into, dangling)
+        self.assertEqual(dangling, [("azure", "www.acme.com", "gone.trafficmanager.net")])
+        self.assertIn(("aws", "s3-bucket", "cdn.acme.com"), into)
+
+    def test_a_missing_referenced_bucket_is_reported(self):
+        into = {}
+        webrefs.extract("https://acme-assets.s3.amazonaws.com/a.png", "https://acme.com", into)
+        ctx = context(domain=["acme.com"], no_prompt=True, approve=[])
+        ctx.state["webrefs"] = list(into.values())
+        AwsWebsite().run(ctx)
+        self.assertEqual([f.service for f in ctx.store.findings()], ["s3-bucket-missing"])
+
+
+class CognitoGuest(unittest.TestCase):
+    POOL = "eu-west-1:12345678-1234-1234-1234-123456789012"
+
+    def run_probe(self, answer, terminal=True, account="111111111111"):
+        calls = []
+
+        class Client:
+            def get_id(self, **_):
+                calls.append("get_id")
+                return {"IdentityId": "eu-west-1:new"}
+
+            def get_credentials_for_identity(self, **_):
+                return {"Credentials": {"AccessKeyId": "k", "SecretKey": "very-secret", "SessionToken": "t"}}
+
+            def get_caller_identity(self):
+                return {"Account": "111111111111", "Arn": "arn:aws:sts::111111111111:assumed-role/guest/x"}
+
+        ctx = context(domain=["acme.com"], no_prompt=False, approve=["*"], account_id=account)
+        into = {}
+        webrefs.extract(f'IdentityPoolId:"{self.POOL}"', "https://acme.com/app.js", into)
+        ctx.state["webrefs"] = list(into.values())
+        with mock.patch.object(cognito.prompt, "interactive", return_value=terminal), \
+                mock.patch.object(cognito.prompt, "select", return_value=answer), \
+                mock.patch.object(cognito, "client", return_value=Client()):
+            AwsWebsite().run(ctx)
+        return calls, ctx.store.findings()
+
+    def test_nothing_is_requested_without_a_yes(self):
+        for answer, terminal in ((0, True), (1, False)):  # declined; nobody to ask
+            calls, found = self.run_probe(answer, terminal)
+            self.assertEqual(calls, [])
+            self.assertIn("NOT tested", found[0].evidence)
+
+    def test_a_confirmed_probe_reports_the_role_and_keeps_no_credentials(self):
+        calls, found = self.run_probe(1)
+        self.assertEqual(calls, ["get_id"])
+        self.assertEqual((found[0].access, found[0].attribution), (Access.PUBLIC, Attribution.CONFIRMED))
+        self.assertNotIn("very-secret", repr(found[0]))
+        self.assertEqual(self.run_probe(1, account="222222222222")[1][0].attribution, Attribution.MISMATCH)
+
+
+if __name__ == "__main__":
+    unittest.main()

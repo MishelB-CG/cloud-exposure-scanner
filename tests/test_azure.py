@@ -2,7 +2,6 @@
 import re
 import unittest
 from unittest import mock
-from unittest import mock
 
 import httpx
 
@@ -94,6 +93,8 @@ def run(ctx, modules):
 def cloud(request):
     """A tenant with domain acme.com, storage 'acme' (public access on) and 'acmedev' (someone else's)."""
     host, path, query = request.url.host, request.url.path, dict(request.url.params)
+    if host == "dev.azure.com":
+        return httpx.Response(302 if path.startswith("/acme/") else 404)
     if host in ("acme.com", "www.acme.com"):
         return httpx.Response(404)
     if host == LOGIN and path.endswith("openid-configuration"):
