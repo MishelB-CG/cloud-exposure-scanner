@@ -24,14 +24,14 @@ class Words:
              "iam_users_iamfinder": ["alice", "bob"]}
 
     def load(self, *names, extra=True):
-        return list(dict.fromkeys(w for n in names for w in self.lists[n]))
+        return list(dict.fromkeys(w for n in names for w in self.lists.get(n, [])))
 
 
 class FakeHttp:
     def __init__(self, handler):
         self.handler, self.requests = handler, []
 
-    def request(self, method, url, key="http", retries=None, follow_redirects=False, **kwargs):
+    def request(self, method, url, key="http", retries=None, follow_redirects=False, limit=0, **kwargs):
         request = httpx.Request(method, url, **kwargs)
         self.requests.append(request)
         return self.handler(request)
@@ -77,6 +77,7 @@ NO_TENANT = {"error": "invalid_tenant"}
 def make(argv, handler, dns=None, only=()):
     args = cli.build_parser({"azure": PROVIDER}).parse_args(["azure", *argv])
     PROVIDER.targets(args)
+    args.subdomains = False  # no certificate logs in these tests
     tiers = modes.resolve(args.mode)
     seeds = cli.seeds.keywords(args.keyword, args.domain) + PROVIDER.seeds(args)
     ctx = Context(args, tiers, Store(), Words(), list(dict.fromkeys(seeds)), rate=100000, workers=4,

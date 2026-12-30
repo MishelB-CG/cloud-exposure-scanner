@@ -1,9 +1,11 @@
+import json
 import unittest
 from unittest import mock
 
 import httpx
 
 from ces.core import webrefs
+from ces.core.libraries import is_library
 from ces.providers.aws.website import AwsWebsite
 from ces.providers.aws import cognito
 from ces.core.models import Access, Attribution
@@ -297,6 +299,92 @@ class CognitoGuest(unittest.TestCase):
         self.assertEqual((found[0].access, found[0].attribution), (Access.PUBLIC, Attribution.CONFIRMED))
         self.assertNotIn("very-secret", repr(found[0]))
         self.assertEqual(self.run_probe(1, account="222222222222")[1][0].attribution, Attribution.MISMATCH)
+
+
+class Thoroughness(unittest.TestCase):
+    def test_libraries_are_told_from_the_apps_own_code(self):
+        for url in ("https://cdnjs.cloudflare.com/x/y.js", "https://unpkg.com/a", "https://acme.com/js/jquery-3.7.1.min.js",
+                    "https://www.googletagmanager.com/gtm.js"):
+            self.assertTrue(is_library(url, ["acme.com"]), url)
+        for url in ("https://acme.com/static/main.3f2a.js", "https://acme.com/vendor.js",
+                    "https://d111111abcdef8.cloudfront.net/app.js", "https://cdn.acme.com/bundle.js"):
+            self.assertFalse(is_library(url, ["acme.com"]), url)
+
+    def test_the_script_tree_is_followed_without_running_it(self):
+        files = {
+            "/": '<script type="module" src="/assets/app.js"></script>',
+            "/assets/app.js": 'import x from "./lazy.js"; const deps=["assets/vite.js"];'
+                              'r.u=e=>"static/js/"+e+"."+{7:"ab12",9:"cd34"}[e]+".chunk.js";',
+            "/assets/lazy.js": '//# sourceMappingURL=lazy.js.map',
+            "/assets/lazy.js.map": json.dumps({"sources": ["src/config.ts", "node_modules/x/i.js"], "sourcesContent": [
+                "const b='s3://acme-from-source-map'", "s3://vendor-bucket"]}),
+            "/assets/vite.js": "s3://acme-from-vite",
+            "/static/js/9.cd34.chunk.js": "s3://acme-from-chunk",
+        }
+
+        def handler(request):
+            body = files.get(request.url.path) if request.url.host == "acme.com" else None
+            return httpx.Response(404) if body is None else httpx.Response(200, text=body)
+
+        ctx, into = context(handler), {}
+        webrefs.crawl(ctx, ["acme.com"], into, ["acme.com"])
+        self.assertEqual({value for _, _, value in into},
+                         {"acme-from-source-map", "acme-from-vite", "acme-from-chunk"})
+
+    def test_a_hostile_page_cannot_reach_your_own_network(self):
+        requested = []
+
+        def handler(request):
+            requested.append(request.url.host)
+            if request.url.path == "/":
+                return httpx.Response(200, text='<script src="http://127.0.0.1/a.js"></script>'
+                                                '<script src="http://router.acme.com/b.js"></script>'
+                                                '<script src="/go.js"></script>')
+            return httpx.Response(302, headers={"location": "http://169.254.169.254/latest/meta-data/x.js"})
+
+        class Dns(FakeDns):
+            def lookup(self, name, rtype="A"):
+                return ["192.168.1.1"] if name == "router.acme.com" else None
+
+        ctx = context(handler)
+        ctx.dns = Dns()
+        webrefs.crawl(ctx, ["acme.com"], {}, ["acme.com"])
+        self.assertEqual(set(requested), {"acme.com"})
+
+    def test_subdomains_from_certificates_and_dns_are_crawled(self):
+        def handler(request):
+            if request.url.host == "crt.sh":
+                return httpx.Response(200, json=[{"name_value": "*.acme.com\nportal2.acme.com\nother.org"}])
+            if request.url.host == "found.acme.com":
+                return httpx.Response(200, text="https://acme-found.s3.amazonaws.com/x")
+            if request.url.host == "portal2.acme.com":
+                return httpx.Response(200, text='<script src="https://cdnjs.cloudflare.com/lib.js"></script>')
+            self.assertNotEqual(request.url.host, "cdnjs.cloudflare.com")
+            return httpx.Response(404)
+
+        ctx = context(handler, words={"subdomains": ["found", "absent"]}, domain=["acme.com"], subdomains=True)
+        ctx.dns = FakeDns({"found.acme.com", "portal2.acme.com", "acme.com"})
+        refs = webrefs.references(ctx)
+        self.assertEqual([r.value for r in refs], ["acme-found"])
+        self.assertTrue(any("portal2.acme.com" in n for n in ctx.notes))
+        self.assertFalse(any("other.org" in n for n in ctx.notes))
+
+    def test_searching_only_near_the_anchors_loses_nothing(self):
+        samples = ("acme.s3.amazonaws.com", "s3://acme-b", "eu-west-1:12345678-1234-1234-1234-123456789012",
+                   "eu-west-1_AbCdEf123", "public.ecr.aws/acme", "AKIA" + "A" * 16, "da2-" + "a" * 26,
+                   "AccountKey=" + "a" * 86 + "==", "sv=2024-01-01&ss=b&sig=" + "a" * 40, "acme.vault.azure.net",
+                   "acme.azconfig.io", "acme.cloudapp.net", "x.trafficmanager.net", "x.hcp.weu.azmk8s.io",
+                   "gs://acme-b", 'storageBucket:"acme-b"', 'projectId:"acme-proj"', "https://a.firebaseio.com",
+                   "a.web.app", "a.run.app", "a.gateway.dev", "a.apigee.net", "a.endpoints.p.cloud.goog",
+                   "AIza" + "b" * 35, '"private_key_id": "' + "a" * 40 + '"', "a.cloudfunctions.net",
+                   "d111111abcdef8.cloudfront.net", "a.awsapps.com", "acme.blob.core.windows.net")
+        filler = "var x=1;" * 500
+        for sample in samples:
+            whole, near = {}, {}
+            webrefs.extract(sample, "s", whole)
+            webrefs.extract(filler + " " + sample + " " + filler, "s", near)
+            self.assertTrue(whole, sample)
+            self.assertEqual(set(near), set(whole), sample)
 
 
 if __name__ == "__main__":

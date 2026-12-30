@@ -101,9 +101,10 @@ class Context:
     def map(self, fn, items, workers: int | None = None, resume_key=str) -> None:
         """Run fn(item) concurrently. A failing item is counted, not fatal.
 
-        Items finished without error are recorded and skipped on --resume.
+        Items finished without error are recorded and skipped on --resume. Use resume_key=None when the
+        results live only in memory and must be gathered again.
         """
-        todo = [i for i in items if not self.store.is_done(self.module, resume_key(i))]
+        todo = [i for i in items if resume_key is None or not self.store.is_done(self.module, resume_key(i))]
         if not todo:
             return
         width = workers or self.workers
@@ -130,7 +131,7 @@ class Context:
                             raise exc
                         if exc:
                             self.error(f"{type(exc).__name__}: {exc}")
-                        else:
+                        elif resume_key is not None:
                             self.store.mark_done(self.module, resume_key(item))
                         progress.advance(error=bool(exc))
                         submit()

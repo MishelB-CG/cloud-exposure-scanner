@@ -1,4 +1,4 @@
-"""Command line: ces <aws|azure|gcp> ... | ces modules | ces wordlists update | ces cleanup <provider>"""
+"""Command line: ces <aws|azure|gcp|multicloud> ... | ces modules | ces wordlists update | ces cleanup <provider>"""
 from __future__ import annotations
 
 import argparse
@@ -17,7 +17,7 @@ from pathlib import Path
 
 from botocore.exceptions import BotoCoreError, ClientError
 
-from . import report, seeds
+from . import multicloud, report, seeds
 from .core import auth, keyboard, menu, modes, prompt, runner, scope
 from .core.context import Context
 from .core.control import StopScan
@@ -37,6 +37,8 @@ def build_parser(providers: dict) -> argparse.ArgumentParser:
     g.add_argument("-m", "--mode", action="append", help=f"repeatable or comma-separated. {modes.help_text()}")
     g.add_argument("-k", "--keyword", action="append", default=[], help="organization or project name to seed guesses (repeatable)")
     g.add_argument("-d", "--domain", action="append", default=[], help="domain owned by the target (repeatable)")
+    g.add_argument("--no-subdomains", dest="subdomains", action="store_false",
+                   help="with --domain, read only the domain and www instead of discovering subdomains")
     g.add_argument("--approve", action="append", default=[], metavar="PATTERN",
                    help="also check referenced resources matching this, though not clearly the target's (repeatable)")
     g.add_argument("-w", "--wordlist", action="append", default=[], help="extra wordlist file (repeatable)")
@@ -63,6 +65,10 @@ def build_parser(providers: dict) -> argparse.ArgumentParser:
         p = sub.add_parser(name, parents=[common], help=provider.help, description=provider.help)
         provider.add_arguments(p)
         _add_login(p, provider)
+
+    m = sub.add_parser("multicloud", aliases=["mc"], parents=[common],
+                       help="scan AWS, Azure and GCP in one run", description="Scan AWS, Azure and GCP in one run.")
+    multicloud.add_arguments(m)
 
     sub.add_parser("modules", help="list modules and the modes that run them")
     a = sub.add_parser("s3-account", help="find the AWS account that owns a bucket or object you can read")
@@ -133,13 +139,87 @@ def scan(provider, args) -> int:
             logout()
 
 
-def _run(provider, args, tiers, targets, selected, skipped=()) -> int:
+def scan_all(providers: dict, args) -> int:
+    """multicloud: every provider that has a target, one after the other, then one report."""
+    tiers = modes.resolve(args.mode)
+    args.domain = [d.strip().lower().rstrip(".") for d in args.domain]
+    known = {c.name for p in providers.values() for c in p.modules}
+    known |= {name.split(".", 1)[1] for name in known}
+    unknown = [n for n in args.only + args.skip if n not in known]
+    if unknown:
+        raise ValueError(f"unknown module(s): {', '.join(unknown)} (see 'ces modules')")
+
+    runs, targets, selected = {}, {}, {}
+    for name in multicloud.ORDER:
+        provider = providers[name]
+        problem = multicloud.why_not(name, args)
+        if problem:
+            auth.say(f"{auth.NAMES[name]} is not scanned: {problem}")
+            continue
+        mine = multicloud.for_provider(name, args)
+        targets[name] = provider.targets(mine)
+        if args.scope:
+            scope.check(args.scope, targets[name])
+        here = {c.name for c in provider.modules} | {c.name.split(".", 1)[1] for c in provider.modules}
+        only = [n for n in args.only if n in here]
+        if args.only and not only:
+            continue
+        chosen = runner.select(provider, tiers, only, [n for n in args.skip if n in here])
+        if chosen:
+            runs[name], selected[name] = mine, chosen
+    if not runs:
+        raise ValueError("nothing to scan: give --account-id, --tenant-id, --domain, --project or --keyword")
+    if args.dry_run:
+        for name in runs:
+            for cls in selected[name]:
+                print(f"{cls.name:22} {cls.description}")
+        return 0
+
+    logouts = multicloud.authenticate(providers, runs)
+    harvested: dict = {}  # the website is read once and shared
+    findings, notes, errors, status = [], [], [], 0
+    try:
+        for name, mine in runs.items():
+            provider = providers[name]
+            skipped = [c.name for c in selected[name] if mine.anonymous and c.name in provider.needs_login]
+            chosen = [c for c in selected[name] if c.name not in skipped]
+            if not chosen:
+                continue
+            print(f"\n=== {auth.NAMES[name]} ===", file=sys.stderr)
+            outcome: dict = {}
+            status = max(status, _run(provider, mine, tiers, targets[name], chosen, skipped, harvested, outcome))
+            findings += outcome.get("findings", [])
+            notes += [f"{name}: {n}" for n in outcome.get("notes", [])]
+            errors += outcome.get("errors", [])
+            if outcome.get("stopped"):
+                notes.append("stopped at your request: later providers were not scanned")
+                break
+    finally:
+        for logout in logouts:
+            logout()
+
+    everything = {"domains": args.domain, "account": args.account_id, "keywords": args.keyword}
+    directory = Path(args.output) / f"multicloud-{_slug(everything)}"
+    paths = report.write(directory, findings, {
+        "provider": "multicloud", "scanned": ", ".join(runs), "authenticated":
+        ", ".join(n for n, a in runs.items() if not a.anonymous) or "none",
+        "mode": ",".join(args.mode or ["all"]), "level": args.level, "notes": notes, "errors": errors})
+    shown = report.reportable(findings)
+    print(f"\nAll providers: {len(shown)} finding(s), {sum(f.access == 'public' for f in shown)} public",
+          file=sys.stderr)
+    print(f"Combined report: {paths['html']}")
+    return status
+
+
+def _run(provider, args, tiers, targets, selected, skipped=(), shared: dict | None = None,
+         outcome: dict | None = None) -> int:
     directory = Path(args.output) / f"{provider.name}-{_slug(targets)}"
     directory.mkdir(parents=True, exist_ok=True)
     store = Store(str(directory / "state.db"), resume=args.resume)
     keywords = seeds.keywords(args.keyword, args.domain) + list(provider.seeds(args))
     ctx = Context(args, tiers, store, Wordlists(extra=args.wordlist, limit=args.limit, level=seeds.LEVELS.index(args.level)),
                   list(dict.fromkeys(keywords)), rate=args.rate, workers=args.workers, verbose=args.verbose)
+    ctx.state.update(shared or {})
     started = datetime.now(timezone.utc).isoformat(timespec="seconds")
     status = 0
     checkpoint = directory / CHECKPOINT
@@ -182,6 +262,10 @@ def _run(provider, args, tiers, targets, selected, skipped=()) -> int:
     findings = store.findings()
     paths = report.write(directory, findings, meta)
     store.close()
+    if shared is not None:
+        shared.update({k: ctx.state[k] for k in ("webrefs", "dangling") if k in ctx.state})
+    if outcome is not None:
+        outcome.update(findings=findings, notes=ctx.notes, errors=errors, stopped=bool(stopped) or status == 130)
     if errors:
         modules = ", ".join(sorted({module for module, _ in ctx.errors}))
         ctx.warn(f"{sum(ctx.errors.values())} check(s) got no usable answer and are unknown ({modules}). "
@@ -297,6 +381,8 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.command == "s3-account":
             return s3_account(providers["aws"], args)
+        if args.command in ("multicloud", "mc"):
+            return scan_all(providers, args)
         if args.command == "cleanup":
             return cleanup(providers[args.provider], args)
         return scan(providers[args.command], args)

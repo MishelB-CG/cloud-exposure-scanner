@@ -6,22 +6,26 @@ its name carries a name of the target, or when the operator approves it.
 from __future__ import annotations
 
 import fnmatch
+import ipaddress
 import re
 import sys
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from urllib.parse import urldefrag, urljoin, urlsplit
 
-from . import prompt
+from . import prompt, scripts, subdomains
 from .context import Context
+from .libraries import is_library
 from .models import Access, Attribution, Finding, Tier
 from .module import Module
 
 KEY = "http:website"
-LIMITS = {0: (10, 40), 1: (40, 150), 2: (120, 400), 3: (300, 1000)}  # level -> (pages, scripts)
-MAX_TEXT = 3_000_000
-SUBDOMAINS = ("www cdn assets static media files img images downloads dl content api app portal dev staging test "
-              "beta blog shop docs help support auth login m mail status demo").split()
+LIMITS = {0: (20, 80), 1: (200, 600), 2: (600, 2000), 3: (2000, 6000)}  # level -> (pages, scripts)
+PER_HOST = {0: 5, 1: 20, 2: 60, 3: 200}
+MAX_TEXT = 15_000_000  # bytes read from one file
+INTERNAL = [ipaddress.ip_network(n) for n in (
+    "0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12",
+    "192.168.0.0/16", "::1/128", "fc00::/7", "fe80::/10")]
 SKIP_EXTENSIONS = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico", ".pdf", ".zip", ".mp4", ".woff",
                    ".woff2", ".ttf", ".css")
 
@@ -98,6 +102,38 @@ PATTERNS = [(cloud, kind, re.compile(pattern, re.I)) for cloud, kind, pattern in
 )]
 
 
+# Every pattern's match contains one of these, so only the text around them needs searching
+ANCHORS = ("amazonaws", "s3://", "cloudfront", ".on.aws", "elasticbeanstalk", "awsapprunner", "amplifyapp", "awsapps",
+           "public.ecr.aws", "akia", "asia", "da2-", "accountkey=", "sharedaccesskey=", "sig=", "windows.net", "azure",
+           "azconfig.io", "powerappsportals", "cloudapp.", "trafficmanager", "azmk8s", "googleapis.com",
+           "cloud.google.com", "gs://", "storagebucket", "projectid", "firebaseio", "firebasedatabase", "firebaseapp",
+           "web.app", "appspot.com", "run.app", "cloud.run", "gateway.dev", "apigee.net", "cloud.goog",
+           "lookerstudio", "datastudio", "aiza", "private_key_id", "cloudfunctions.net")
+COGNITO_ID = re.compile(r"-\d[:_][0-9A-Za-z]{8}")  # pool IDs have no fixed word
+MARGIN = 450
+
+
+def nearby(text: str) -> str:
+    """The parts of the text that could hold a match. Scripts run to megabytes; this is what keeps it quick."""
+    lower = text.lower()
+    if len(lower) != len(text):  # a few characters grow when lowered, which would shift positions
+        return text
+    spans = [m.span() for m in COGNITO_ID.finditer(text)]
+    for anchor in ANCHORS:
+        at = lower.find(anchor)
+        while at >= 0:
+            spans.append((at, at + len(anchor)))
+            at = lower.find(anchor, at + 1)
+    merged: list = []
+    for start, end in sorted(spans):
+        start, end = max(0, start - MARGIN), end + MARGIN
+        if merged and start <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    return "\n".join(text[start:end] for start, end in merged)
+
+
 KEYS = ("aws-access-key-id", "appsync-api-key", "storage-key", "sas-token")  # AWS and Azure credentials
 KEEP_CASE = ("cognito-identity-pool", "cognito-user-pool", "api-key", "looker-report") + KEYS
 SECRETS = ("api-key", "service-account-key") + KEYS  # shown masked
@@ -145,6 +181,7 @@ class _Links(HTMLParser):
 
 def extract(text: str, source: str, into: dict) -> None:
     text = text.replace("\\/", "/").replace("\\u002F", "/").replace("%2F", "/").replace("%3A", ":")
+    text = nearby(text)
     for cloud, kind, pattern in PATTERNS:
         for value in pattern.findall(text):
             value = value.rstrip(".")
@@ -155,70 +192,147 @@ def same_site(host: str, domains) -> bool:
     return any(host == d or host.endswith("." + d) for d in domains)
 
 
-def crawl(ctx: Context, domains, into: dict) -> None:
-    """Pages of the target's site, and the scripts those pages load (from wherever they are served)."""
-    max_pages, max_scripts = LIMITS[ctx.level]
-    pages = [f"https://{host}/" for d in domains for host in dict.fromkeys([d, f"www.{d.removeprefix('www.')}"])]
-    seen, scripts = set(pages), []
+def page_links(html: str) -> tuple[list, list]:
+    links = _Links()
+    try:
+        links.feed(html)
+    except (AssertionError, ValueError):  # malformed markup
+        pass
+    return links.pages, links.scripts
 
-    def get(url: str):
+
+def internal(ctx: Context, url: str) -> bool:
+    """True for addresses on your own machine or network, which a hostile page could point us at."""
+    host = (urlsplit(url).hostname or "").lower()
+    if not host or host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        addresses = [host] if ":" in host or host.replace(".", "").isdigit() else ctx.dns.lookup(host) or []
+        return any(ipaddress.ip_address(a) in net for a in addresses for net in INTERNAL)
+    except ValueError:  # an address written in an unusual way
+        return True
+    except Exception:  # the lookup failed, so the request will too
+        return False
+
+
+def download(ctx: Context, url: str) -> tuple:
+    """(final address, response or None). Redirects are followed one at a time so each can be checked."""
+    for _ in range(6):
+        if internal(ctx, url):
+            ctx.note("addresses on your own machine or network were not requested", important=True)
+            return url, None
         try:
-            response = ctx.http.get(url, key=KEY, follow_redirects=True, retries=1)
+            response = ctx.http.get(url, key=KEY, retries=1, limit=MAX_TEXT)
         except Exception as exc:  # a hostile or broken link must not end the crawl
             ctx.error(f"{type(exc).__name__}: {exc}")
-            return None
-        if response is None or response.status_code >= 400:
-            return None
-        return response
+            return url, None
+        location = response.headers.get("location") if response is not None else None
+        if not (location and 300 <= response.status_code < 400):
+            return url, response
+        url = urljoin(url, location)
+    return url, None
 
-    fetched = 0
-    while pages and fetched < max_pages:
-        url = pages.pop(0)
-        response = get(url)
-        fetched += 1
-        if response is None:
-            continue
-        text = response.text[:MAX_TEXT]
-        extract(text, url, into)
-        extract(str(response.url), url, into)
-        links = _Links()
-        try:
-            links.feed(text)
-        except (AssertionError, ValueError):  # malformed markup
-            pass
-        for link, bucket in [(x, "page") for x in links.pages] + [(x, "script") for x in links.scripts]:
-            try:
-                target = urldefrag(urljoin(str(response.url), link.strip()))[0]
-                parts = urlsplit(target)
-                host = parts.hostname or ""
-            except ValueError:
+
+def fetch_all(ctx: Context, urls: list[str]) -> list[tuple]:
+    """(requested, final, response), in the order asked."""
+    results: dict = {}
+    ctx.map(lambda url: results.__setitem__(url, download(ctx, url)), urls, resume_key=None)
+    return [(url, *results[url]) for url in urls if url in results]
+
+
+def crawl(ctx: Context, domains, into: dict, hosts: list | None = None) -> None:
+    """Pages of each host, and every script they would load unless it is a public library.
+
+    Files are only downloaded and read; no script is ever run.
+    """
+    max_pages, max_scripts = LIMITS[ctx.level]
+    hosts = hosts or [h for d in domains for h in (d, f"www.{d.removeprefix('www.')}")]
+    queue = list(dict.fromkeys(f"https://{h}/" for h in hosts))
+    seen, script_queue, libraries = set(queue), [], set()
+    per_host: dict = {}
+    fetched = answered = 0
+
+    def add_script(url: str, source: str) -> None:
+        if url in seen or urlsplit(url).scheme not in ("http", "https"):
+            return
+        seen.add(url)
+        if is_library(url, domains):
+            libraries.add(url)
+        else:
+            script_queue.append(url)
+            extract(url, source, into)
+
+    while queue and fetched < max_pages:
+        batch, queue = queue[:max_pages - fetched], queue[max_pages - fetched:]
+        fetched += len(batch)
+        for url, final, response in fetch_all(ctx, batch):
+            if response is None:
+                parts = urlsplit(url)
+                plain = f"http://{parts.netloc}/"
+                if parts.scheme == "https" and parts.path == "/" and plain not in seen:
+                    seen.add(plain)
+                    queue.append(plain)
                 continue
-            if parts.scheme not in ("http", "https") or "." not in host or host.replace(".", "").isdigit() \
-                    or target in seen:
+            if response.status_code >= 400:
                 continue
-            if bucket == "script":
-                seen.add(target)
-                scripts.append(target)
-                extract(target, url, into)
-            elif same_site(host, domains) and not parts.path.lower().endswith(SKIP_EXTENSIONS):
-                seen.add(target)
-                pages.append(target)
-            else:
-                extract(target, url, into)
-    if not fetched:
-        ctx.note("no page of the target's site could be fetched")
+            text = response.text
+            answered += 1
+            extract(text, final, into)  # the source is where it came from, after redirects
+            extract(final, url, into)
+            pages, referenced = page_links(text)
+            for link in [urljoin(final, x.strip()) for x in referenced] + scripts.references(text, final):
+                add_script(urldefrag(link)[0], url)  # script tags, and names inside inline scripts
+            for link in pages:
+                try:
+                    target = urldefrag(urljoin(final, link.strip()))[0]
+                    parts = urlsplit(target)
+                    host = parts.hostname or ""
+                except ValueError:
+                    continue
+                if parts.scheme not in ("http", "https") or "." not in host or target in seen:
+                    continue
+                if same_site(host, domains) and not parts.path.lower().endswith(SKIP_EXTENSIONS):
+                    seen.add(target)
+                    per_host[host] = per_host.get(host, 0) + 1
+                    if per_host[host] <= PER_HOST[ctx.level]:
+                        queue.append(target)
+                else:
+                    extract(target, url, into)
+    if not answered:
+        ctx.note("no page of the target's site could be fetched", important=True)
 
-    def script(url: str) -> None:
-        response = get(url)
-        if response is not None:
-            extract(response.text[:MAX_TEXT], url, into)
+    loaded, attempts, maps = 0, 0, 0
+    while script_queue and loaded < max_scripts and attempts < 3 * max_scripts:  # guessed paths may miss
+        batch, script_queue = script_queue[:max_scripts - loaded], script_queue[max_scripts - loaded:]
+        attempts += len(batch)
+        for url, final, response in fetch_all(ctx, batch):
+            if response is None or response.status_code >= 400 \
+                    or "text/html" in response.headers.get("content-type", ""):  # a catch-all page, not a script
+                continue
+            loaded += 1
+            text = response.text
+            extract(text, url, into)
+            for link in scripts.references(text, final):
+                add_script(urldefrag(link)[0], url)
+            where, inline = scripts.source_map(text, final)
+            if where:
+                _, answer = download(ctx, where)
+                inline = answer.text if answer is not None and answer.status_code == 200 else ""
+            if inline:
+                maps += 1
+                for source in scripts.original_sources(inline):
+                    extract(source, where or url, into)
+    ctx.note(f"read {answered} page(s), {loaded} script(s) and {maps} source map(s); no script was run")
+    if queue or script_queue:
+        ctx.note(f"crawl limit reached: {len(queue)} page(s) and {len(script_queue)} script(s) not read "
+                 "(raise --level)")
+    if libraries:
+        ctx.note(f"{len(libraries)} public library or widget script(s) not inspected")
 
-    ctx.map(script, scripts[:max_scripts])
 
-
-def cnames(ctx: Context, domains, into: dict, dangling: list | None = None) -> None:
-    """Where the target's own host names point."""
-    hosts = list(dict.fromkeys(h for d in domains for h in [d] + [f"{s}.{d}" for s in SUBDOMAINS]))
+def cnames(ctx: Context, domains, into: dict, dangling: list | None = None, hosts: list | None = None) -> None:
+    """Where the target's host names point."""
+    hosts = hosts or list(dict.fromkeys(h for d in domains for h in [d] + [f"{s}.{d}" for s in subdomains.COMMON]))
 
     def check(host: str) -> None:
         for target in ctx.dns.lookup(host, "CNAME") or []:
@@ -235,7 +349,7 @@ def cnames(ctx: Context, domains, into: dict, dangling: list | None = None) -> N
             if cloud and dangling is not None and not ctx.dns.exists(target):  # DNS only
                 dangling.append((cloud, host, target))
 
-    ctx.map(check, hosts, resume_key=lambda host: f"dns:{host}")
+    ctx.map(check, hosts, resume_key=None)
 
 
 def references(ctx: Context) -> list[Reference]:
@@ -243,8 +357,9 @@ def references(ctx: Context) -> list[Reference]:
     if "webrefs" not in ctx.state:
         into: dict = {}
         domains = list(ctx.args.domain)
-        cnames(ctx, domains, into, ctx.state.setdefault("dangling", []))
-        crawl(ctx, domains, into)
+        hosts, names = subdomains.discover(ctx, domains)
+        cnames(ctx, domains, into, ctx.state.setdefault("dangling", []), names)
+        crawl(ctx, domains, into, hosts)
         ctx.state["webrefs"] = list(into.values())
     return ctx.state["webrefs"]
 

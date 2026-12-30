@@ -49,7 +49,7 @@ def _html(rows: list, meta: dict) -> str:
         return e(row["resource"])
 
     body = "".join(
-        f'<tr class="{e(r["access"])}"><td>{e(r["access"])}</td><td>{e(r["attribution"])}</td><td>{e(r["service"])}</td>'
+        f'<tr class="{e(r["access"])}"><td>{e(r["provider"])}</td><td>{e(r["access"])}</td><td>{e(r["attribution"])}</td><td>{e(r["service"])}</td>'
         f'<td>{e(r["region"])}</td><td class="res">{link(r)}</td><td>{e(r["evidence"])}</td></tr>' for r in rows)
     summary = "".join(f"<li><b>{n}</b> {e(access)} / {e(conf)}</li>" for (access, conf), n in sorted(counts.items()))
     gaps = "".join(f"<li>{e(n)}</li>" for n in meta.get("notes", []) + meta.get("errors", []))
@@ -63,7 +63,7 @@ body{{font:14px/1.45 system-ui,sans-serif;margin:2rem}}
 table{{border-collapse:collapse;width:100%;margin:1rem 0}}
 th,td{{border:1px solid #8886;padding:4px 8px;text-align:left;vertical-align:top}}
 .res{{font-family:ui-monospace,monospace;word-break:break-all}}
-tr.public td:first-child{{font-weight:700;color:#d33}}
+tr.public td:nth-child(2){{font-weight:700;color:#d33}}
 input{{padding:6px;width:min(30rem,100%)}}
 </style></head><body>
 <h1>Cloud exposure report</h1>
@@ -73,7 +73,7 @@ input{{padding:6px;width:min(30rem,100%)}}
 <h2>Not checked or failed</h2><ul>{gaps or "<li>Nothing recorded.</li>"}</ul>
 <h2>Findings ({len(rows)})</h2>
 <input id="q" placeholder="filter">
-<table><thead><tr><th>Access</th><th>Attribution</th><th>Service</th><th>Region</th><th>Resource</th><th>Evidence</th></tr></thead>
+<table><thead><tr><th>Cloud</th><th>Access</th><th>Attribution</th><th>Service</th><th>Region</th><th>Resource</th><th>Evidence</th></tr></thead>
 <tbody id="t">{body}</tbody></table>
 <script>
 document.getElementById("q").addEventListener("input",function(){{

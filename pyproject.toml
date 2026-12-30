@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cloud-exposure-scanner"
-version = "0.1.0"
+version = "0.2.0"
 description = "Find externally exposed AWS, GCP and Azure resources for an authorized target"
 readme = "README.md"
 requires-python = ">=3.11"

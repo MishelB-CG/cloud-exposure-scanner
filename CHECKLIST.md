@@ -9,6 +9,15 @@ Unauthenticated and identifier-only techniques, mostly compared against the Hack
 
 Update this file when a check is added or first verified.
 
+## All clouds
+
+- [~] Subdomain discovery: certificate logs and DNS word list
+- [~] Script tree followed without running it: imports, chunk tables, source maps
+- [~] Public libraries and widgets left out of inspection
+- [~] Multi-cloud run with per-provider sign-in choice (unauthenticated run seen live)
+- [ ] Interaction with pages (clicking, forms, signed-in areas)
+- [ ] Run-time values (would need JavaScript execution), web archives
+
 ## AWS
 
 - [x] IAM roles and users by name, including service-linked roles
@@ -30,7 +39,6 @@ Update this file when a check is added or first verified.
 - [~] Access key IDs and AppSync keys in site code (masked, never used)
 - [~] Referenced bucket that does not exist; CNAME to a missing Beanstalk, load balancer or distribution
 - [ ] Dangling NS delegations; dangling CloudFront by its error page
-- [ ] Subdomain discovery from certificate transparency
 - [ ] Public images of other accounts that name the target
 - [ ] Origin reachable around CloudFront or WAF
 - [ ] Anonymous EKS API, InfluxDB version, database and broker port reachability
@@ -89,7 +97,7 @@ Update this file when a check is added or first verified.
 - [ ] GKE node (kubelet) exposure
 - [ ] Project IDs disclosed by GitHub build checks
 - [ ] Artifact Registry language repositories
-- [ ] Passive DNS, URLScan, certificate transparency
+- [ ] Passive DNS, URLScan
 
 ## Left out on purpose
 

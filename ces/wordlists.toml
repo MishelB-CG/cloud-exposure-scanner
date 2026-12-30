@@ -146,3 +146,23 @@ level = "max"
 url = "https://raw.githubusercontent.com/righteousgambit/quiet-riot/02ac8cf5b031a9f7e623ccd9e53ac4632cb73738/wordlists/femalenames-usa-top1000.txt"
 license = "MIT"
 sha256 = "152b4a1be3dedd5f566cf15cf298170c7c2060761959b87880236b6cd72a793f"
+
+[subdomains]
+large = true
+url = "https://raw.githubusercontent.com/danielmiessler/SecLists/04314e6b06dc07e80da2f83175838c09f0bb0911/Discovery/DNS/subdomains-top1million-5000.txt"
+license = "MIT"
+sha256 = "e331367c140298cb179114fdeefa78f58f696219f0dec017a28bb79487cfcf19"
+
+[subdomains_deep]
+extends = "subdomains"
+level = "deep"
+url = "https://raw.githubusercontent.com/danielmiessler/SecLists/04314e6b06dc07e80da2f83175838c09f0bb0911/Discovery/DNS/subdomains-top1million-20000.txt"
+license = "MIT"
+sha256 = "685fad386d19c3b7ecbcd18645606bc5c47a3b2339fa3d79f44c46bd9e79c1ef"
+
+[subdomains_max]
+extends = "subdomains"
+level = "max"
+url = "https://raw.githubusercontent.com/danielmiessler/SecLists/04314e6b06dc07e80da2f83175838c09f0bb0911/Discovery/DNS/subdomains-top1million-110000.txt"
+license = "MIT"
+sha256 = "7b8359732bdee838ecdb9ef2cd3bb9a792347dab0457fd9b33a9b152d8dc238d"

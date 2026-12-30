@@ -60,7 +60,7 @@ class Http:
         )
 
     def request(self, method: str, url: str, key: str = "http", retries: int | None = None,
-                **kwargs) -> httpx.Response | None:
+                limit: int = 0, **kwargs) -> httpx.Response | None:
         """Returns None when the host cannot be reached. Retries throttling and server errors.
 
         Pass retries=1 when a request has effects, such as running the target's code.
@@ -70,7 +70,7 @@ class Http:
         for attempt in range(attempts):
             self.limiter.wait(key)
             try:
-                response = self.client.request(method, url, **kwargs)
+                response = self._send(method, url, limit, **kwargs)
             except (httpx.ConnectError, httpx.UnsupportedProtocol, httpx.InvalidURL):
                 return None
             except httpx.HTTPError:
@@ -80,6 +80,20 @@ class Http:
             if attempt + 1 < attempts:
                 time.sleep((2 ** attempt) * 0.5 + random.random() * 0.25)
         return response
+
+    def _send(self, method: str, url: str, limit: int, **kwargs) -> httpx.Response:
+        if not limit:
+            return self.client.request(method, url, **kwargs)
+        with self.client.stream(method, url, **kwargs) as answer:  # stop reading at the limit
+            body = bytearray()
+            for chunk in answer.iter_bytes(65536):
+                body += chunk
+                if len(body) >= limit:
+                    break
+            headers = [(k, v) for k, v in answer.headers.multi_items()
+                       if k.lower() not in ("content-encoding", "content-length", "transfer-encoding")]
+            return httpx.Response(answer.status_code, headers=headers, content=bytes(body[:limit]),
+                                  request=answer.request)
 
     def get(self, url: str, **kwargs):
         return self.request("GET", url, **kwargs)

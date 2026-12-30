@@ -117,11 +117,11 @@ The keyboard menu, the arrow-key prompts and `--login` have not been tried with 
 What the tool does not look for, so its silence says nothing about these.
 
 **All clouds**
-- Website harvesting reads HTML and the scripts it loads. It does not run JavaScript or follow scripts loaded by other scripts, so single-page apps can hide references.
-- No certificate transparency, search-engine or third-party index lookups (except `azure.domains-3p`).
+- Scripts are read, not run: addresses assembled or fetched at run time (string joining, configuration loaded from an API) are not seen. The number of hosts, pages and scripts is capped by `--level`.
+- No search-engine, passive DNS or web archive lookups. Third parties are asked only by `azure.domains-3p` and the crt.sh subdomain lookup.
 - Names are guessed. A resource with a random name is found only if the target's site or DNS mentions it.
 - Found names are not fed back to guess further names.
-- Dangling records are looked for only on the domain itself and a short list of common host names.
+- Dangling records are looked for only on the host names that were discovered.
 
 What is built and what is not, item by item: [CHECKLIST.md](CHECKLIST.md).
 
@@ -181,6 +181,17 @@ Each service is paced separately: 20 requests per second by default (`--rate`), 
 
 Most anonymous endpoints have no documented caller limit, so they run at `--rate`. Lower it if you see throttling. The links are in `ces/core/limits.py`.
 
+## All three clouds at once
+
+```
+ces multicloud -d example.com -a 123456789012 -p my-project
+ces mc -d example.com -a 123456789012 --unauthenticated
+```
+
+Runs each provider that has a target (AWS needs `-a`; Azure a tenant, domain or keyword; GCP a project, domain, keyword or seed file), reads the website once, and writes a report per cloud plus a combined `multicloud-*` report.
+
+At the start you tick which providers to sign in to. **None are ticked by default**, so existing sessions are not used unless you choose them. Ticking AWS lists your CLI profiles to pick from (or sign in anew); Azure and GCP use the current session or ask how to sign in. `--unauthenticated`, `--no-prompt` or no terminal means no credentials at all, unless `--profile` or `--credentials` names some. Region options are `--aws-region` and `--gcp-region`.
+
 ## While a scan runs
 
 Press `s` (in an interactive terminal) to pause and see the status, then choose:
@@ -210,7 +221,16 @@ Extra lists are declared in `ces/wordlists.toml` with `extends` and `level`. `ce
 
 ## Resources referenced by the target's website
 
-With `-d`, `<cloud>.website` reads the site's pages and scripts and the CNAMEs of common host names, and picks out S3, GCS and Azure storage, CloudFront distributions, API addresses and similar. Sites also point at vendors' and other companies' resources, so a reference is **requested only if its name carries a name of the target** (from `-d` or `-k`), matches `--approve PATTERN`, or you tick it when asked. Opaque names such as CloudFront and API Gateway addresses always need approval. The rest are listed in the report as `web-reference`, unrequested.
+With `-d`, `<cloud>.website` looks for cloud resources in the target's own web presence:
+
+1. **Subdomains:** common names, certificate transparency logs (crt.sh, which therefore learns the domain) and a DNS word list sized by `--level` (none at `quick`, 5,000 at `normal`, 20,000 at `deep`, 110,000 at `max`). DNS guessing is skipped for wildcard domains. `--no-subdomains` keeps to the domain and `www`.
+2. **Crawl:** pages of each live host and the scripts they load. Public libraries and widgets (library CDNs, analytics, chat, consent, payment scripts, and self-hosted copies such as `jquery.min.js`) are not inspected.
+3. **Script tree:** further files are found by reading the code: `import` statements, file name lists, webpack chunk tables and source maps (including the original sources inside them). **No script is ever run**, so a hostile site cannot execute anything on your machine.
+4. **CNAMEs:** of every name above, including dangling ones.
+
+Addresses on your own machine or private network are never requested by the crawl, redirects included, and each file is read up to 15 MB.
+
+The crawl finds S3, GCS and Azure storage, CloudFront distributions, API addresses and similar. Sites also point at vendors' and other companies' resources, so a reference is **requested only if its name carries a name of the target** (from `-d` or `-k`), matches `--approve PATTERN`, or you tick it when asked. Opaque names such as CloudFront and API Gateway addresses always need approval. The rest are listed in the report as `web-reference`, unrequested.
 
 ## Cognito guest access
 
